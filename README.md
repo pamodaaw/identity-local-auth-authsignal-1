@@ -8,7 +8,8 @@ configured for the journey in the Authsignal Portal, the user completes it in Au
 result server side.
 
 The Authsignal user ID of a WSO2 user is the WSO2 user ID (UUID), which stays the same when the user is renamed.
-Federated users use their subject identifier.
+Federated users use their federated user ID, which is unique to the organization, the identity provider and the
+subject.
 
 ## How it works
 
@@ -203,7 +204,7 @@ The login authenticator reports these error codes:
 | ASIG-60004 | The Authsignal user ID of the user could not be resolved. |
 | ASIG-60005 / 60006 | Start Flow / Verify Flow failed. Check the tenant's secret key, region, flow action codes and network egress. |
 | ASIG-60007 | The user failed or abandoned the flow. |
-| ASIG-60008 | The challenge token does not belong to the user this flow started. |
+| ASIG-60008 | The challenge result does not match the challenge or the user this login started. |
 | ASIG-60011 | The `challenge_token` is missing on return. |
 | ASIG-60012 | The tenant's region is not one of `us`, `eu`, `au`, `ca`, `uk`. |
 | ASIG-60013 | The tenant's Authsignal configuration could not be read. |

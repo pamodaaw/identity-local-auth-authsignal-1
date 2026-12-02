@@ -211,9 +211,11 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
         }
 
         String actionCode = (String) context.getProperty(AuthContextProps.ACTION_CODE);
-        // Clear the flow so that it can be used only once.
+        String startedChallengeId = (String) context.getProperty(AuthContextProps.CHALLENGE_ID);
+        // Clear the flow so that it is verified only once in this login.
         context.removeProperty(AuthContextProps.ACTION_CODE);
         context.removeProperty(AuthContextProps.CHALLENGE_URL);
+        context.removeProperty(AuthContextProps.CHALLENGE_ID);
 
         AuthsignalConfig config = getAuthsignalConfig(context);
         AuthsignalResponse result;
@@ -229,6 +231,12 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
                 LOG.debug("Authsignal flow verification returned state: " + result.getState());
             }
             throw handleFailure(ErrorMessages.ERROR_CODE_CHALLENGE_NOT_SUCCEEDED, user);
+        }
+
+        // Accept only the result of the challenge started in this login.
+        if (StringUtils.isBlank(startedChallengeId)
+                || !StringUtils.equals(startedChallengeId, result.getChallengeId())) {
+            throw handleFailure(ErrorMessages.ERROR_CODE_CHALLENGE_MISMATCH, user);
         }
 
         // Make sure the flow belongs to the same user.
@@ -283,9 +291,10 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
         }
         AuthsignalDiagnosticLogUtil.triggerSuccessLog(START_AUTHSIGNAL_FLOW, Messages.FLOW_STARTED,
                 () -> logInputs(context, user, actionCode));
-        if (StringUtils.isBlank(startResponse.getChallengeUrl())) {
+        if (StringUtils.isBlank(startResponse.getChallengeUrl())
+                || StringUtils.isBlank(startResponse.getChallengeId())) {
             throw new AuthenticationFailedException(ErrorMessages.ERROR_CODE_START_FLOW_FAILED.getCode(),
-                    "Authsignal did not return a challenge URL when starting the flow.", user);
+                    "Authsignal did not return a challenge URL or challenge ID when starting the flow.", user);
         }
         if (LOG.isDebugEnabled()) {
             LOG.debug("Started the Authsignal flow: " + actionCode + ". Redirecting the user to the pre-built UI.");
@@ -294,6 +303,7 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
         context.setCurrentAuthenticator(getName());
         context.setProperty(AuthContextProps.ACTION_CODE, actionCode);
         context.setProperty(AuthContextProps.CHALLENGE_URL, startResponse.getChallengeUrl());
+        context.setProperty(AuthContextProps.CHALLENGE_ID, startResponse.getChallengeId());
         // API based clients get the URL from the auth initiation data instead.
         try {
             response.sendRedirect(startResponse.getChallengeUrl());
@@ -430,13 +440,11 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
     }
 
     /**
-     * Get the Authsignal user ID of the user: the WSO2 user UUID, or the subject identifier of a federated user.
+     * Get the Authsignal user ID of the user: the WSO2 user ID. For a federated user, this is the federated user ID,
+     * which is unique to the tenant, identity provider and subject.
      */
     protected String resolveAuthsignalUserId(AuthenticatedUser user) throws AuthenticationFailedException {
 
-        if (user.isFederatedUser()) {
-            return user.getAuthenticatedSubjectIdentifier();
-        }
         try {
             return user.getUserId();
         } catch (UserIdNotFoundException e) {

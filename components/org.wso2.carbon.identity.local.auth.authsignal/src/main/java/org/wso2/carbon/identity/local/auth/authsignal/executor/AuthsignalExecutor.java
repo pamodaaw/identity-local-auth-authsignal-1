@@ -183,7 +183,8 @@ public class AuthsignalExecutor implements Executor {
         }
         AuthsignalDiagnosticLogUtil.triggerSuccessLog(START_AUTHSIGNAL_FLOW, Messages.FLOW_STARTED,
                 () -> logInputs(context, actionCode));
-        if (StringUtils.isBlank(startResponse.getChallengeUrl())) {
+        if (StringUtils.isBlank(startResponse.getChallengeUrl())
+                || StringUtils.isBlank(startResponse.getChallengeId())) {
             logFailure(START_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.INVALID_START_FLOW_RESPONSE,
                     null);
             throw serverException(ExecutorErrorMessages.INVALID_START_FLOW_RESPONSE, authsignalUserId, null);
@@ -194,6 +195,10 @@ public class AuthsignalExecutor implements Executor {
         additionalInfo.put(REDIRECT_URL, startResponse.getChallengeUrl());
         response.setAdditionalInfo(additionalInfo);
         response.setRequiredData(Collections.singletonList(RequestParams.CHALLENGE_TOKEN));
+        // Kept to match the result when the user comes back.
+        Map<String, Object> contextProperties = new HashMap<>();
+        contextProperties.put(FlowContextProps.STARTED_CHALLENGE_ID, startResponse.getChallengeId());
+        response.setContextProperty(contextProperties);
         return response;
     }
 
@@ -204,6 +209,8 @@ public class AuthsignalExecutor implements Executor {
 
         String flowType = context.getFlowType();
         String localUserId = localUserId(context);
+        // Clear the started flow so that it is verified only once in this flow.
+        Object startedChallengeId = context.getProperties().remove(FlowContextProps.STARTED_CHALLENGE_ID);
 
         String challengeToken = context.getUserInputData().get(RequestParams.CHALLENGE_TOKEN);
         if (StringUtils.isBlank(challengeToken)) {
@@ -233,6 +240,16 @@ public class AuthsignalExecutor implements Executor {
             logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.CHALLENGE_NOT_SUCCEEDED,
                     null);
             return userErrorResponse(ExecutorErrorMessages.CHALLENGE_NOT_SUCCEEDED, localUserId);
+        }
+        if (StringUtils.isBlank(result.getChallengeId())) {
+            logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.INVALID_VERIFY_FLOW_RESPONSE,
+                    null);
+            throw serverException(ExecutorErrorMessages.INVALID_VERIFY_FLOW_RESPONSE, localUserId, null);
+        }
+        // Accept only the result of the challenge started in this flow.
+        if (!StringUtils.equals(String.valueOf(startedChallengeId), result.getChallengeId())) {
+            logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.CHALLENGE_MISMATCH, null);
+            return userErrorResponse(ExecutorErrorMessages.CHALLENGE_MISMATCH, localUserId);
         }
 
         ExecutorResponse errorResponse;
@@ -268,18 +285,13 @@ public class AuthsignalExecutor implements Executor {
      * @return An error response, or null if the result is accepted.
      */
     private static ExecutorResponse processRegistrationResult(FlowExecutionContext context, AuthsignalResponse result,
-                                                              String actionCode) throws FlowEngineServerException {
+                                                              String actionCode) {
 
         if (!isVerifiedIdentifier(getIdentifier(getFlowUser(context)), result.getVerifiedEmail(),
                 result.getVerifiedPhoneNumber())) {
             logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.CONTACT_DETAILS_MISMATCH,
                     null);
             return userErrorResponse(ExecutorErrorMessages.CONTACT_DETAILS_MISMATCH, null);
-        }
-        if (StringUtils.isBlank(result.getChallengeId())) {
-            logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.INVALID_VERIFY_FLOW_RESPONSE,
-                    null);
-            throw serverException(ExecutorErrorMessages.INVALID_VERIFY_FLOW_RESPONSE, null, null);
         }
         context.setProperty(FlowContextProps.CHALLENGE_ID, result.getChallengeId());
         return null;
@@ -401,12 +413,15 @@ public class AuthsignalExecutor implements Executor {
     }
 
     /**
-     * Check whether the user came back from the pre-built UI with a challenge token.
+     * Check whether the user came back from the pre-built UI with a challenge token, to a flow that this flow started
+     * and has not verified yet. Otherwise, a new flow is started.
      */
     private static boolean isFlowCallback(FlowExecutionContext context) {
 
         Map<String, String> inputs = context.getUserInputData();
-        return inputs != null && inputs.containsKey(RequestParams.CHALLENGE_TOKEN);
+        return inputs != null && inputs.containsKey(RequestParams.CHALLENGE_TOKEN)
+                && context.getProperties() != null
+                && context.getProperty(FlowContextProps.STARTED_CHALLENGE_ID) != null;
     }
 
     private static FlowUser getFlowUser(FlowExecutionContext context) {
