@@ -185,6 +185,8 @@ public class AuthsignalConstants {
         public static final String ACTION_CODE = "authsignal.actionCode";
         // Pre-built UI URL, returned to API based clients.
         public static final String CHALLENGE_URL = "authsignal.challengeUrl";
+        // Challenge ID of the started flow. The verified flow must have the same challenge ID.
+        public static final String CHALLENGE_ID = "authsignal.challengeId";
     }
 
     /**
@@ -198,6 +200,9 @@ public class AuthsignalConstants {
 
         // Challenge ID of the verified registration flow, used to link the Authsignal user to the new WSO2 user.
         public static final String CHALLENGE_ID = "authsignalChallengeId";
+        // Challenge ID of the flow started by this flow. Set only while waiting for the user to come back, and the
+        // verified flow must have the same challenge ID.
+        public static final String STARTED_CHALLENGE_ID = "authsignalStartedChallengeId";
     }
 
     /**
@@ -371,11 +376,13 @@ public class AuthsignalConstants {
         // Kept generic so that it does not reveal whether the user exists.
         USER_NOT_IDENTIFIED("The user could not be verified."),
         START_FLOW_FAILED("Error while starting the flow on Authsignal."),
-        INVALID_START_FLOW_RESPONSE("Authsignal did not return a challenge URL when starting the flow."),
+        INVALID_START_FLOW_RESPONSE("Authsignal did not return a challenge URL or challenge ID when starting the " +
+                "flow."),
         MISSING_TOKEN("The Authsignal challenge token is missing in the request."),
         VERIFY_FLOW_FAILED("Error while verifying the flow on Authsignal."),
         INVALID_VERIFY_FLOW_RESPONSE("Authsignal did not return a challenge ID when verifying the flow."),
         CHALLENGE_NOT_SUCCEEDED("The Authsignal challenge was not completed successfully."),
+        CHALLENGE_MISMATCH("The Authsignal challenge result does not belong to this flow."),
         CONTACT_DETAILS_MISMATCH("The email address or mobile number verified on Authsignal does not match the one " +
                 "the challenge was started for."),
         USER_MISMATCH("The user verified on Authsignal does not match the user the challenge was started for.");

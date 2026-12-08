@@ -142,8 +142,9 @@ public class AuthsignalExecutorTest {
         assertEquals(request.getUserEmail(), EMAIL);
         assertNull(request.getUserPhoneNumber(), "Authsignal takes one user identifier only");
         assertEquals(request.getHintPhoneNumber(), MOBILE);
-        assertTrue(response.getContextProperties() == null || response.getContextProperties().isEmpty(),
-                "Nothing is kept in the flow context until the flow is verified");
+        assertEquals(response.getContextProperties(),
+                Collections.singletonMap(FlowContextProps.STARTED_CHALLENGE_ID, "challenge-1"),
+                "Only the started challenge is kept until the flow is verified");
         assertEquals(request.getRedirectUrl(), PORTAL_URL);
     }
 
@@ -189,6 +190,97 @@ public class AuthsignalExecutorTest {
 
         assertServerError(registrationContext(EMAIL, MOBILE),
                 ExecutorErrorMessages.INVALID_START_FLOW_RESPONSE.getMessage());
+    }
+
+    @Test
+    public void testStartWithoutChallengeIdFails() throws Exception {
+
+        AuthsignalResponse startResponse = started();
+        startResponse.setChallengeId(null);
+        when(client.startFlow(any())).thenReturn(startResponse);
+        FlowExecutionContext context = registrationContext(EMAIL, MOBILE);
+
+        assertServerError(context, ExecutorErrorMessages.INVALID_START_FLOW_RESPONSE.getMessage());
+        assertNull(context.getProperty(FlowContextProps.STARTED_CHALLENGE_ID));
+    }
+
+    @Test
+    public void testCallbackWithoutStartedFlowStartsNewFlow() throws Exception {
+
+        FlowExecutionContext context = recoveryContext();
+        context.addUserInputData("challenge_token", "tok");
+        when(client.startFlow(any())).thenReturn(started());
+
+        ExecutorResponse response = executor.execute(context);
+
+        assertEquals(response.getResult(), "EXTERNAL_REDIRECTION");
+        verify(client, never()).verifyFlow(anyString(), anyString());
+    }
+
+    @Test
+    public void testTokenIsVerifiedOnlyOncePerStartedFlow() throws Exception {
+
+        FlowExecutionContext context = recoveryContext();
+        when(client.startFlow(any())).thenReturn(started());
+        callback(context, executor.execute(context));
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_FAILED", USER_UUID,
+                step("VERIFICATION_REQUIRED")));
+        assertEquals(executor.execute(context).getResult(), "USER_ERROR");
+        assertNull(context.getProperty(FlowContextProps.STARTED_CHALLENGE_ID));
+
+        // Sending the same token again starts a new flow instead of verifying it again.
+        ExecutorResponse response = executor.execute(context);
+
+        assertEquals(response.getResult(), "EXTERNAL_REDIRECTION");
+        verify(client).verifyFlow("sign-in", "tok");
+    }
+
+    @Test
+    public void testChallengeIdMismatchFails() throws Exception {
+
+        FlowExecutionContext context = recoveryContext();
+        when(client.startFlow(any())).thenReturn(started());
+        callback(context, executor.execute(context));
+        AuthsignalResponse result = verified("CHALLENGE_SUCCEEDED", USER_UUID, step("VERIFICATION_REQUIRED"));
+        result.setChallengeId("other-challenge");
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(result);
+
+        ExecutorResponse response = executor.execute(context);
+
+        assertEquals(response.getResult(), "USER_ERROR");
+        assertExecutorError(response, ExecutorErrorMessages.CHALLENGE_MISMATCH.getMessage(), USER_UUID);
+        assertNull(claimUpdates.getClaims());
+    }
+
+    @Test
+    public void testRegistrationChallengeIdMismatchFails() throws Exception {
+
+        FlowExecutionContext context = registrationContext(EMAIL, MOBILE);
+        when(client.startFlow(any())).thenReturn(started());
+        callback(context, executor.execute(context));
+        AuthsignalResponse result = verified("CHALLENGE_SUCCEEDED", "temp-id",
+                step("VERIFICATION_REQUIRED", "EMAIL_OTP"), authenticator("EMAIL_OTP", EMAIL, null));
+        result.setChallengeId("other-challenge");
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(result);
+
+        ExecutorResponse response = executor.execute(context);
+
+        assertEquals(response.getResult(), "USER_ERROR");
+        assertExecutorError(response, ExecutorErrorMessages.CHALLENGE_MISMATCH.getMessage());
+        assertNull(context.getProperty(FlowContextProps.CHALLENGE_ID));
+    }
+
+    @Test
+    public void testStartedChallengeIsClearedWhenVerifyFails() throws Exception {
+
+        FlowExecutionContext context = recoveryContext();
+        when(client.startFlow(any())).thenReturn(started());
+        callback(context, executor.execute(context));
+        when(client.verifyFlow("sign-in", "tok")).thenThrow(new AuthsignalConnectionException("down", 503));
+
+        expectThrows(FlowEngineServerException.class, () -> executor.execute(context));
+
+        assertNull(context.getProperty(FlowContextProps.STARTED_CHALLENGE_ID));
     }
 
     @Test
@@ -330,6 +422,7 @@ public class AuthsignalExecutorTest {
         assertEquals(response.getResult(), "USER_ERROR");
         assertExecutorError(response, ExecutorErrorMessages.MISSING_TOKEN.getMessage());
         assertNull(context.getProperty(FlowContextProps.CHALLENGE_ID));
+        assertNull(context.getProperty(FlowContextProps.STARTED_CHALLENGE_ID));
         verify(client, never()).verifyFlow(anyString(), anyString());
     }
 
@@ -427,7 +520,7 @@ public class AuthsignalExecutorTest {
     public void testUnsupportedFlowTypeFailsAtCallback() throws Exception {
 
         FlowExecutionContext context = context("ASK_PASSWORD", existingUser());
-        callback(context, null);
+        startedCallback(context);
         when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", USER_UUID,
                 step("VERIFICATION_REQUIRED")));
 
@@ -643,7 +736,7 @@ public class AuthsignalExecutorTest {
 
         DiagnosticLogRecorder diagnosticLogs = DiagnosticLogRecorder.start(loggerUtils);
         FlowExecutionContext context = recoveryContext();
-        callback(context, null);
+        startedCallback(context);
         when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", "someone-else",
                 step("VERIFICATION_REQUIRED")));
 
@@ -679,7 +772,7 @@ public class AuthsignalExecutorTest {
 
         DiagnosticLogRecorder diagnosticLogs = DiagnosticLogRecorder.start(loggerUtils);
         FlowExecutionContext context = recoveryContext();
-        callback(context, null);
+        startedCallback(context);
         when(client.verifyFlow("sign-in", "tok")).thenThrow(new AuthsignalConnectionException("down", 503));
 
         expectThrows(FlowEngineServerException.class, () -> executor.execute(context));
@@ -716,7 +809,7 @@ public class AuthsignalExecutorTest {
 
         DiagnosticLogRecorder diagnosticLogs = DiagnosticLogRecorder.start(loggerUtils);
         FlowExecutionContext context = recoveryContext();
-        callback(context, null);
+        startedCallback(context);
         when(client.verifyFlow("sign-in", "tok")).thenThrow(new AuthsignalConnectionException("rejected", 401));
 
         executor.execute(context);
@@ -802,12 +895,20 @@ public class AuthsignalExecutorTest {
         context.addUserInputData("challenge_token", "tok");
     }
 
+    /**
+     * Simulate the portal sending back the challenge token to a flow that started the challenge earlier.
+     */
+    private static void startedCallback(FlowExecutionContext context) {
+
+        context.setProperty(FlowContextProps.STARTED_CHALLENGE_ID, "challenge-1");
+        context.addUserInputData("challenge_token", "tok");
+    }
+
     private static AuthsignalResponse started() {
 
         AuthsignalResponse response = new AuthsignalResponse();
         response.setChallengeUrl(CHALLENGE_URL);
-        // Not used: the challenge ID is taken from the verified flow.
-        response.setChallengeId("start-challenge");
+        response.setChallengeId("challenge-1");
         response.setChallengeToken("start-token");
         return response;
     }

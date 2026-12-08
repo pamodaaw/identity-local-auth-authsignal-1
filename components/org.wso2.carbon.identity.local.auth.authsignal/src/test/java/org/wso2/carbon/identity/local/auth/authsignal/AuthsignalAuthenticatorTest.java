@@ -200,6 +200,79 @@ public class AuthsignalAuthenticatorTest {
         assertEquals(startRequest.getIpAddress(), "203.0.113.10");
         assertEquals(startRequest.getUserAgent(), "JUnit");
         assertEquals(context.getProperty(AuthContextProps.ACTION_CODE), "sign-in");
+        assertEquals(context.getProperty(AuthContextProps.CHALLENGE_ID), "challenge-1");
+    }
+
+    @Test
+    public void testStartFlowWithoutChallengeIdFails() throws Exception {
+
+        AuthsignalResponse startResponse = started();
+        startResponse.setChallengeId(null);
+        when(client.startFlow(any())).thenReturn(startResponse);
+
+        AuthenticationFailedException e = expectThrows(AuthenticationFailedException.class,
+                () -> authenticator.process(request, response, context));
+        assertEquals(e.getErrorCode(), AuthsignalConstants.ErrorMessages.ERROR_CODE_START_FLOW_FAILED.getCode());
+        verify(response, never()).sendRedirect(anyString());
+    }
+
+    @Test
+    public void testChallengeIdMismatchFails() throws Exception {
+
+        flowStarted();
+        AuthsignalResponse result = verified("CHALLENGE_SUCCEEDED", USER_ID);
+        result.setChallengeId("other-challenge");
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(result);
+
+        AuthenticationFailedException e = expectThrows(AuthenticationFailedException.class,
+                () -> authenticator.process(request, response, context));
+        assertEquals(e.getErrorCode(),
+                AuthsignalConstants.ErrorMessages.ERROR_CODE_CHALLENGE_MISMATCH.getCode());
+        assertNull(context.getSubject());
+        assertNull(context.getProperty(AuthContextProps.CHALLENGE_ID), "Flow must be consumed");
+    }
+
+    @Test
+    public void testCallbackWithoutStartedChallengeFails() throws Exception {
+
+        flowStarted();
+        context.removeProperty(AuthContextProps.CHALLENGE_ID);
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", USER_ID));
+
+        AuthenticationFailedException e = expectThrows(AuthenticationFailedException.class,
+                () -> authenticator.process(request, response, context));
+        assertEquals(e.getErrorCode(),
+                AuthsignalConstants.ErrorMessages.ERROR_CODE_CHALLENGE_MISMATCH.getCode());
+    }
+
+    @Test
+    public void testFederatedUserIsIdentifiedByFederatedUserId() throws Exception {
+
+        user.setFederatedUser(true);
+        user.setAuthenticatedSubjectIdentifier(USER_ID.replace('1', '2'));
+        user.setUserId("federated-user-id");
+        when(client.startFlow(any())).thenReturn(started());
+
+        authenticator.process(request, response, context);
+
+        ArgumentCaptor<AuthsignalRequest> captor = ArgumentCaptor.forClass(AuthsignalRequest.class);
+        verify(client).startFlow(captor.capture());
+        assertEquals(captor.getValue().getUserId(), "federated-user-id");
+    }
+
+    @Test
+    public void testFederatedUserIdMismatchFails() throws Exception {
+
+        user.setFederatedUser(true);
+        user.setAuthenticatedSubjectIdentifier(USER_ID);
+        user.setUserId("federated-user-id");
+        flowStarted();
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", USER_ID));
+
+        AuthenticationFailedException e = expectThrows(AuthenticationFailedException.class,
+                () -> authenticator.process(request, response, context));
+        assertEquals(e.getErrorCode(),
+                AuthsignalConstants.ErrorMessages.ERROR_CODE_CHALLENGE_MISMATCH.getCode());
     }
 
     @Test
@@ -373,9 +446,8 @@ public class AuthsignalAuthenticatorTest {
     public void testPasskeyManagedExternallyIsNotSavedForFederatedUser() throws Exception {
 
         user.setFederatedUser(true);
-        context.setProperty(AuthContextProps.ACTION_CODE, "sign-in");
-        when(request.getParameter("challenge_token")).thenReturn("tok");
-        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", "alice"));
+        flowStarted();
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", USER_ID));
 
         assertEquals(authenticator.process(request, response, context), AuthenticatorFlowStatus.SUCCESS_COMPLETED);
         assertNull(claimUpdates.getClaims());
@@ -721,6 +793,7 @@ public class AuthsignalAuthenticatorTest {
     private void flowStarted() {
 
         context.setProperty(AuthContextProps.ACTION_CODE, "sign-in");
+        context.setProperty(AuthContextProps.CHALLENGE_ID, "challenge-1");
         when(request.getParameter("challenge_token")).thenReturn("tok");
     }
 
@@ -740,6 +813,7 @@ public class AuthsignalAuthenticatorTest {
         AuthsignalResponse.User flowUser = new AuthsignalResponse.User();
         flowUser.setUserId(userId);
         AuthsignalResponse verifyResponse = new AuthsignalResponse();
+        verifyResponse.setChallengeId("challenge-1");
         verifyResponse.setAction(action);
         verifyResponse.setUser(flowUser);
         return verifyResponse;
