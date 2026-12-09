@@ -73,7 +73,7 @@ public class AuthsignalConnectorConfig implements IdentityConnectorConfig {
         Map<String, String> nameMapping = new HashMap<>();
         nameMapping.put(ConnectorConfig.SECRET_KEY, "Secret key");
         nameMapping.put(ConnectorConfig.REGION, "Region");
-        nameMapping.put(ConnectorConfig.ACTION_CODE, "Action code");
+        nameMapping.put(ConnectorConfig.ACTION_CODE, "Action code for login");
         return nameMapping;
     }
 
@@ -86,8 +86,7 @@ public class AuthsignalConnectorConfig implements IdentityConnectorConfig {
         descriptionMapping.put(ConnectorConfig.REGION,
                 "Region of the Authsignal tenant: us, eu, au, ca or uk");
         descriptionMapping.put(ConnectorConfig.ACTION_CODE,
-                "Default action code of the Authsignal flow. A flow node or the adaptive authentication script "
-                        + "can override it");
+                "This value can be overridden with conditional authentication script");
         return descriptionMapping;
     }
 

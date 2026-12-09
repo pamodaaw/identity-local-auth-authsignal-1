@@ -212,7 +212,7 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
 
         String actionCode = (String) context.getProperty(AuthContextProps.ACTION_CODE);
         String startedChallengeId = (String) context.getProperty(AuthContextProps.CHALLENGE_ID);
-        // Clear the flow so that it is verified only once in this login.
+        // Clear the flow so that it can be used only once.
         context.removeProperty(AuthContextProps.ACTION_CODE);
         context.removeProperty(AuthContextProps.CHALLENGE_URL);
         context.removeProperty(AuthContextProps.CHALLENGE_ID);
@@ -233,7 +233,6 @@ public class AuthsignalAuthenticator extends AbstractApplicationAuthenticator
             throw handleFailure(ErrorMessages.ERROR_CODE_CHALLENGE_NOT_SUCCEEDED, user);
         }
 
-        // Accept only the result of the challenge started in this login.
         if (StringUtils.isBlank(startedChallengeId)
                 || !StringUtils.equals(startedChallengeId, result.getChallengeId())) {
             throw handleFailure(ErrorMessages.ERROR_CODE_CHALLENGE_MISMATCH, user);

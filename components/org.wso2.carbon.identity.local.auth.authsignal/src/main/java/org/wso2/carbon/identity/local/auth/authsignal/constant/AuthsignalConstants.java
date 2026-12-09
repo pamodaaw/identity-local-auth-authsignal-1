@@ -142,7 +142,7 @@ public class AuthsignalConstants {
         // The __secret__ prefix shows the field as a password input.
         public static final String SECRET_KEY = "__secret__.Authsignal.SecretKey";
         public static final String REGION = "Authsignal.Region";
-        // The default action code of the Authsignal flow used in all journeys.
+        // Default action code of sign-in.
         public static final String ACTION_CODE = "Authsignal.ActionCode";
     }
 
@@ -185,7 +185,7 @@ public class AuthsignalConstants {
         public static final String ACTION_CODE = "authsignal.actionCode";
         // Pre-built UI URL, returned to API based clients.
         public static final String CHALLENGE_URL = "authsignal.challengeUrl";
-        // Challenge ID of the started flow. The verified flow must have the same challenge ID.
+        // Challenge ID of the started flow.
         public static final String CHALLENGE_ID = "authsignal.challengeId";
     }
 
@@ -200,8 +200,7 @@ public class AuthsignalConstants {
 
         // Challenge ID of the verified registration flow, used to link the Authsignal user to the new WSO2 user.
         public static final String CHALLENGE_ID = "authsignalChallengeId";
-        // Challenge ID of the flow started by this flow. Set only while waiting for the user to come back, and the
-        // verified flow must have the same challenge ID.
+        // Challenge ID of the started Authsignal flow.
         public static final String STARTED_CHALLENGE_ID = "authsignalStartedChallengeId";
     }
 
@@ -372,6 +371,7 @@ public class AuthsignalConstants {
                 "flow."),
         READING_CONFIG("Error while reading the Authsignal configuration of the tenant."),
         SECRET_KEY_NOT_CONFIGURED("Authsignal secret key is not configured for the tenant."),
+        ACTION_CODE_NOT_CONFIGURED("The Authsignal action code is not set on the Authsignal node of the flow."),
         CONTACT_DETAILS_NOT_FOUND("An email address or a mobile number is required to register with Authsignal."),
         // Kept generic so that it does not reveal whether the user exists.
         USER_NOT_IDENTIFIED("The user could not be verified."),

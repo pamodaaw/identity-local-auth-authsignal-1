@@ -149,6 +149,10 @@ public class AuthsignalExecutor implements Executor {
         }
 
         String actionCode = resolveActionCode(context, config);
+        if (actionCode == null) {
+            logFailure(START_AUTHSIGNAL_FLOW, context, null, ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED, null);
+            throw serverException(ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED, null, null);
+        }
         AuthsignalRequest startRequest = new AuthsignalRequest(actionCode).setRedirectUrl(portalUrl);
 
         String authsignalUserId = null;
@@ -195,7 +199,6 @@ public class AuthsignalExecutor implements Executor {
         additionalInfo.put(REDIRECT_URL, startResponse.getChallengeUrl());
         response.setAdditionalInfo(additionalInfo);
         response.setRequiredData(Collections.singletonList(RequestParams.CHALLENGE_TOKEN));
-        // Kept to match the result when the user comes back.
         Map<String, Object> contextProperties = new HashMap<>();
         contextProperties.put(FlowContextProps.STARTED_CHALLENGE_ID, startResponse.getChallengeId());
         response.setContextProperty(contextProperties);
@@ -209,7 +212,6 @@ public class AuthsignalExecutor implements Executor {
 
         String flowType = context.getFlowType();
         String localUserId = localUserId(context);
-        // Clear the started flow so that it is verified only once in this flow.
         Object startedChallengeId = context.getProperties().remove(FlowContextProps.STARTED_CHALLENGE_ID);
 
         String challengeToken = context.getUserInputData().get(RequestParams.CHALLENGE_TOKEN);
@@ -224,6 +226,11 @@ public class AuthsignalExecutor implements Executor {
             throw serverException(ExecutorErrorMessages.READING_CONFIG, null, e);
         }
         String actionCode = resolveActionCode(context, config);
+        if (actionCode == null) {
+            logFailure(VERIFY_AUTHSIGNAL_FLOW, context, null, ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED,
+                    null);
+            throw serverException(ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED, localUserId, null);
+        }
         AuthsignalResponse result;
         try {
             result = createClient(config).verifyFlow(actionCode, challengeToken);
@@ -246,7 +253,6 @@ public class AuthsignalExecutor implements Executor {
                     null);
             throw serverException(ExecutorErrorMessages.INVALID_VERIFY_FLOW_RESPONSE, localUserId, null);
         }
-        // Accept only the result of the challenge started in this flow.
         if (!StringUtils.equals(String.valueOf(startedChallengeId), result.getChallengeId())) {
             logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.CHALLENGE_MISMATCH, null);
             return userErrorResponse(ExecutorErrorMessages.CHALLENGE_MISMATCH, localUserId);
@@ -277,21 +283,33 @@ public class AuthsignalExecutor implements Executor {
     }
 
     /**
-     * Check the result of a registration flow. The user has no Authsignal user ID yet, so the email address or phone
-     * number is matched instead. The challenge ID of the verified flow is kept, so that the flow listener can link
-     * the Authsignal user to the WSO2 user once the user is created. The verified contact details and the passkey
-     * status are saved once the listener links the user.
+     * Check the result of a registration flow by matching the verified contact details, and keep the challenge ID
+     * so that the flow listener can link the Authsignal user once the user is created.
      *
      * @return An error response, or null if the result is accepted.
      */
     private static ExecutorResponse processRegistrationResult(FlowExecutionContext context, AuthsignalResponse result,
                                                               String actionCode) {
 
-        if (!isVerifiedIdentifier(getIdentifier(getFlowUser(context)), result.getVerifiedEmail(),
-                result.getVerifiedPhoneNumber())) {
+        FlowUser flowUser = getFlowUser(context);
+        String verifiedEmail = StringUtils.trimToNull(result.getVerifiedEmail());
+        String verifiedMobile = StringUtils.trimToNull(result.getVerifiedPhoneNumber());
+        String email = getClaim(flowUser, AuthsignalConstants.EMAIL_CLAIM);
+        String mobile = getClaim(flowUser, AuthsignalConstants.MOBILE_CLAIM);
+        boolean emailMismatch = verifiedEmail != null && email != null && !email.equalsIgnoreCase(verifiedEmail);
+        // Mobile numbers not in E.164 format are not compared.
+        boolean mobileMismatch = verifiedMobile != null && mobile != null && mobile.startsWith("+")
+                && !mobile.equals(verifiedMobile);
+        if ((verifiedEmail == null && verifiedMobile == null) || emailMismatch || mobileMismatch) {
             logFailure(VERIFY_AUTHSIGNAL_FLOW, context, actionCode, ExecutorErrorMessages.CONTACT_DETAILS_MISMATCH,
                     null);
             return userErrorResponse(ExecutorErrorMessages.CONTACT_DETAILS_MISMATCH, null);
+        }
+        if (email == null && verifiedEmail != null) {
+            flowUser.addClaim(AuthsignalConstants.EMAIL_CLAIM, verifiedEmail);
+        }
+        if (mobile == null && verifiedMobile != null) {
+            flowUser.addClaim(AuthsignalConstants.MOBILE_CLAIM, verifiedMobile);
         }
         context.setProperty(FlowContextProps.CHALLENGE_ID, result.getChallengeId());
         return null;
@@ -323,16 +341,14 @@ public class AuthsignalExecutor implements Executor {
     }
 
     /**
-     * Get the action code set in the executor metadata of the node, or the one in the connector configuration.
+     * Get the action code set in the executor metadata of the node, or null if it is not set.
      */
     private static String resolveActionCode(FlowExecutionContext context, AuthsignalConfig config) {
 
         NodeConfig node = context.getCurrentNode();
         ExecutorDTO executorConfig = node != null ? node.getExecutorConfig() : null;
         Map<String, String> metadata = executorConfig != null ? executorConfig.getMetadata() : null;
-        String actionCode =
-                metadata != null ? StringUtils.trimToNull(metadata.get(ExecutorMetadata.ACTION_CODE)) : null;
-        return actionCode != null ? actionCode : config.getActionCode();
+        return metadata != null ? StringUtils.trimToNull(metadata.get(ExecutorMetadata.ACTION_CODE)) : null;
     }
 
     protected AuthsignalConfig resolveConfig(String tenantDomain) throws IdentityGovernanceException {
@@ -343,17 +359,6 @@ public class AuthsignalExecutor implements Executor {
     protected AuthsignalClient createClient(AuthsignalConfig config) throws AuthsignalConnectionException {
 
         return new AuthsignalClient(config);
-    }
-
-    /**
-     * Check that the user verified the email address or phone number the flow was started with in this flow.
-     */
-    private static boolean isVerifiedIdentifier(String identifier, String verifiedEmail, String verifiedMobile) {
-
-        if (identifier == null) {
-            return false;
-        }
-        return identifier.equalsIgnoreCase(verifiedEmail) || identifier.equals(verifiedMobile);
     }
 
     /**
@@ -375,15 +380,6 @@ public class AuthsignalExecutor implements Executor {
             return true;
         }
         return false;
-    }
-
-    /**
-     * Get the email address, or else the E.164 mobile number, that the registration flow is started with.
-     */
-    private static String getIdentifier(FlowUser flowUser) {
-
-        String email = getClaim(flowUser, AuthsignalConstants.EMAIL_CLAIM);
-        return email != null ? email : getE164Mobile(flowUser);
     }
 
     /**
@@ -413,8 +409,7 @@ public class AuthsignalExecutor implements Executor {
     }
 
     /**
-     * Check whether the user came back from the pre-built UI with a challenge token, to a flow that this flow started
-     * and has not verified yet. Otherwise, a new flow is started.
+     * Check whether the user came back from the pre-built UI with a challenge token for the started flow.
      */
     private static boolean isFlowCallback(FlowExecutionContext context) {
 

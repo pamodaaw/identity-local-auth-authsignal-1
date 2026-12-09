@@ -228,7 +228,6 @@ public class AuthsignalExecutorTest {
         assertEquals(executor.execute(context).getResult(), "USER_ERROR");
         assertNull(context.getProperty(FlowContextProps.STARTED_CHALLENGE_ID));
 
-        // Sending the same token again starts a new flow instead of verifying it again.
         ExecutorResponse response = executor.execute(context);
 
         assertEquals(response.getResult(), "EXTERNAL_REDIRECTION");
@@ -284,14 +283,43 @@ public class AuthsignalExecutorTest {
     }
 
     @Test
-    public void testConfiguredActionCodeUsedForRegistration() throws Exception {
+    public void testMissingActionCodeFailsRegistration() throws Exception {
+
+        DiagnosticLogRecorder diagnosticLogs = DiagnosticLogRecorder.start(loggerUtils);
+        tenantProperties.put(ConnectorConfig.ACTION_CODE, "custom-flow");
+        FlowExecutionContext context = registrationContext(EMAIL, MOBILE);
+        context.setCurrentNode(null);
+
+        assertServerError(context, ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED.getMessage());
+        verify(client, never()).startFlow(any());
+        assertEquals(diagnosticLogs.getLogs(), Collections.singletonList("start-authsignal-flow | FAILED: "
+                + ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED.getMessage()));
+        assertEquals(diagnosticLogs.getInputs(ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED.getMessage())
+                .get("flow type"), FlowType.REGISTRATION);
+    }
+
+    @Test
+    public void testMissingActionCodeFailsRecovery() throws Exception {
 
         tenantProperties.put(ConnectorConfig.ACTION_CODE, "custom-flow");
+        FlowExecutionContext context = recoveryContext();
+        setExecutorMetadata(context, Collections.emptyMap());
+
+        assertServerError(context, ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED.getMessage());
+        verify(client, never()).startFlow(any());
+    }
+
+    @Test
+    public void testActionCodeRemovedBeforeCallbackFails() throws Exception {
+
+        FlowExecutionContext context = registrationContext(EMAIL, MOBILE);
         when(client.startFlow(any())).thenReturn(started());
+        ExecutorResponse redirect = executor.execute(context);
+        callback(context, redirect);
+        setExecutorMetadata(context, Collections.emptyMap());
 
-        executor.execute(registrationContext(EMAIL, MOBILE));
-
-        assertEquals(captureStartRequest().getActionCode(), "custom-flow");
+        assertServerError(context, ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED.getMessage());
+        verify(client, never()).verifyFlow(any(), any());
     }
 
     @Test
@@ -391,6 +419,54 @@ public class AuthsignalExecutorTest {
 
         assertEquals(executor.execute(context).getResult(), "COMPLETE");
         assertEquals(context.getProperty(FlowContextProps.CHALLENGE_ID), "challenge-1");
+    }
+
+    @Test
+    public void testPhoneRegistrationCallbackWithVerifiedEmailAddsEmail() throws Exception {
+
+        FlowExecutionContext context = registrationContext(null, MOBILE);
+        when(client.startFlow(any())).thenReturn(started());
+        ExecutorResponse redirect = executor.execute(context);
+        callback(context, redirect);
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", "temp-id",
+                step("VERIFICATION_REQUIRED", "EMAIL_OTP"), authenticator("EMAIL_OTP", EMAIL, null)));
+
+        assertEquals(executor.execute(context).getResult(), "COMPLETE");
+        assertEquals(context.getProperty(FlowContextProps.CHALLENGE_ID), "challenge-1");
+        assertEquals(context.getFlowUser().getClaim(AuthsignalConstants.EMAIL_CLAIM), EMAIL);
+        assertEquals(context.getFlowUser().getClaim(AuthsignalConstants.MOBILE_CLAIM), MOBILE);
+    }
+
+    @Test
+    public void testEmailRegistrationCallbackWithVerifiedPhoneAddsMobile() throws Exception {
+
+        FlowExecutionContext context = registrationContext(EMAIL, null);
+        when(client.startFlow(any())).thenReturn(started());
+        ExecutorResponse redirect = executor.execute(context);
+        callback(context, redirect);
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", "temp-id",
+                step("VERIFICATION_REQUIRED", "SMS"), authenticator("SMS", null, MOBILE)));
+
+        assertEquals(executor.execute(context).getResult(), "COMPLETE");
+        assertEquals(context.getFlowUser().getClaim(AuthsignalConstants.EMAIL_CLAIM), EMAIL);
+        assertEquals(context.getFlowUser().getClaim(AuthsignalConstants.MOBILE_CLAIM), MOBILE);
+    }
+
+    @Test
+    public void testRegistrationCallbackWithAnotherVerifiedPhoneFails() throws Exception {
+
+        FlowExecutionContext context = registrationContext(EMAIL, MOBILE);
+        when(client.startFlow(any())).thenReturn(started());
+        ExecutorResponse redirect = executor.execute(context);
+        callback(context, redirect);
+        when(client.verifyFlow("sign-in", "tok")).thenReturn(verified("CHALLENGE_SUCCEEDED", "temp-id",
+                step("VERIFICATION_REQUIRED", "SMS"), authenticator("SMS", null, "+15550000000")));
+
+        ExecutorResponse response = executor.execute(context);
+
+        assertEquals(response.getResult(), "USER_ERROR");
+        assertExecutorError(response, ExecutorErrorMessages.CONTACT_DETAILS_MISMATCH.getMessage());
+        assertNull(context.getProperty(FlowContextProps.CHALLENGE_ID));
     }
 
     @Test
@@ -547,27 +623,14 @@ public class AuthsignalExecutorTest {
     }
 
     @Test
-    public void testBlankExecutorMetadataFallsBackToConfiguredActionCode() throws Exception {
+    public void testBlankExecutorMetadataFailsEvenWithDefaultActionCode() throws Exception {
 
         tenantProperties.put(ConnectorConfig.ACTION_CODE, "custom-flow");
-        when(client.startFlow(any())).thenReturn(started());
         FlowExecutionContext context = recoveryContext();
         setExecutorMetadata(context, Collections.singletonMap(ExecutorMetadata.ACTION_CODE, " "));
 
-        executor.execute(context);
-
-        assertEquals(captureStartRequest().getActionCode(), "custom-flow");
-    }
-
-    @Test
-    public void testConfiguredActionCodeUsedForRecovery() throws Exception {
-
-        tenantProperties.put(ConnectorConfig.ACTION_CODE, "custom-flow");
-        when(client.startFlow(any())).thenReturn(started());
-
-        executor.execute(recoveryContext());
-
-        assertEquals(captureStartRequest().getActionCode(), "custom-flow");
+        assertServerError(context, ExecutorErrorMessages.ACTION_CODE_NOT_CONFIGURED.getMessage());
+        verify(client, never()).startFlow(any());
     }
 
     @Test
@@ -884,6 +947,7 @@ public class AuthsignalExecutorTest {
         context.setTenantDomain(TENANT);
         context.setPortalUrl(PORTAL_URL);
         context.setFlowUser(flowUser);
+        setExecutorMetadata(context, Collections.singletonMap(ExecutorMetadata.ACTION_CODE, "sign-in"));
         return context;
     }
 
@@ -895,9 +959,6 @@ public class AuthsignalExecutorTest {
         context.addUserInputData("challenge_token", "tok");
     }
 
-    /**
-     * Simulate the portal sending back the challenge token to a flow that started the challenge earlier.
-     */
     private static void startedCallback(FlowExecutionContext context) {
 
         context.setProperty(FlowContextProps.STARTED_CHALLENGE_ID, "challenge-1");

@@ -70,7 +70,7 @@ public class AuthsignalConfig {
     }
 
     /**
-     * @return Default action code of the Authsignal flow.
+     * @return Default action code of sign-in. Flow nodes do not use it: each sets its own action code.
      */
     public String getActionCode() {
 

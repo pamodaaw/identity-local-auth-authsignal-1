@@ -78,7 +78,7 @@ Each tenant (or Asgardeo organization) has its own Authsignal configuration.
 |---|---|---|
 | **Secret key** | – (required) | Authsignal Server API key (Authsignal Portal > Settings > API keys). |
 | **Region** | `us` | Region of the Authsignal tenant: `us`, `eu`, `au`, `ca` or `uk`. Match it to the API Host shown in the Authsignal Portal. |
-| **Action code** | `sign-in` | Default action code of the Authsignal flow, used in the login flow and in registration, invited-user registration and password recovery flows. It can be overridden [from the adaptive script](#optional-set-the-action-code-from-the-adaptive-script) and [per flow node](#adding-authsignal-to-flows). |
+| **Action code for login** | `sign-in` | Action code of the login flow. The conditional authentication script of an application can [override it](#optional-set-the-action-code-from-the-adaptive-script). [Flows](#adding-authsignal-to-flows) do not use it: each Authsignal node sets its own action code. |
 
 The Console screen is available in Console versions that include
 [wso2/identity-apps#10903](https://github.com/wso2/identity-apps/pull/10903).
@@ -100,8 +100,8 @@ Authsignal flow, so most risk logic belongs in the Authsignal Portal rather than
 
 ### Optional: set the action code from the adaptive script
 
-By default the login flow uses the **Action code** of the tenant configuration. The adaptive authentication script of
-an application can set a different action code by passing `actionCode` to the Authsignal step. For example, to use
+By default the login flow uses the **Action code for login** of the tenant configuration. The adaptive
+authentication script of an application can set a different action code by passing `actionCode` to the Authsignal step. For example, to use
 the `step-up` flow for administrators:
 
 ```js
@@ -129,7 +129,8 @@ The bundle also registers the **Authsignal** executor (`AuthsignalExecutor`), wh
 in Console > **Flows**: self registration, invited-user registration and password recovery. It works with the hosted
 portal (`/accounts`).
 
-1. In the Authsignal Portal, configure the flow to use (by default, the one for the tenant's **Action code**).
+1. In the Authsignal Portal, configure the action to use for the flow, for example a `sign-up` action for
+   registration.
 2. In Console > **Flows**, open the flow and add the **Authsignal** node:
    - **Registration:** after the attribute collection form and **before** the user onboarding step. The form **must**
      collect the email address or the mobile number, as the Authsignal flow is started with it.
@@ -139,8 +140,8 @@ portal (`/accounts`).
 
    ![Registration flow with the Authsignal node](docs/images/registration-flow.png)
 
-3. Optionally, set **Action code** in the node's properties panel to use a different Authsignal flow for that node
-   (for example, a `sign-up` flow for registration). Without it, the node uses the tenant's **Action code**.
+3. Set **Action code** in the node's properties panel to the Authsignal action of that flow. It is required, and the
+   node does not fall back to the **Action code for login**.
 
    ![Action code property of the Authsignal node](docs/images/action-code-property.png)
 
@@ -152,17 +153,19 @@ portal (`/accounts`).
 
 - **Registration before the user exists.** The executor starts the Authsignal flow with the email address the user
   entered (or the mobile number when there is no email address). No user ID exists yet.
-- **Contact details must be verified by the flow.** On return, a completed step of the flow must have verified the same
-  email address (`EMAIL_OTP`, `EMAIL_MAGIC_LINK`) or phone number (`SMS`, `WHATSAPP`) the flow started with. A
-  passkey-only flow does not count, and a token from another sign-up cannot be replayed.
-- **Minimal state.** Only the `challengeId` of the verified flow is kept in the flow context; everything else is read
-  again from the flow user and the node configuration.
+- **Contact details must be verified by the flow.** On return, a completed step of the flow must have verified an
+  email address (`EMAIL_OTP`, `EMAIL_MAGIC_LINK`) or a phone number (`SMS`, `WHATSAPP`). A passkey-only flow does not
+  count, and a token from another sign-up cannot be replayed. A verified email address (or phone number) must match
+  the one the user entered, if any. If the user did not enter one, the verified one is added to the new user, for
+  example when the registration collects only the mobile number and the Authsignal flow verifies an email address.
+- **Minimal state.** Only the challenge ID of the started flow, and then of the verified flow, is kept in the flow
+  context; everything else is read again from the flow user and the node configuration.
 - **Linking after the user is created.** Once registration creates the user, `AuthsignalFlowExecutionListener` calls
   Identify User, which moves everything enrolled in the flow to the user's Authsignal user ID. Registrations pending
   approval are not linked.
 - **Verified claims come from matching authenticators only.** After a successful link, the email (or phone) verified
   claim is set only if the user has an Authsignal authenticator for the same email address (or mobile number). Contact
-  details are never copied from Authsignal.
+  details are copied from Authsignal only when registration did not collect them.
 - **Pending link instead of failed registration.** Identify User is retried up to 3 times on network errors, 429 and
   5xx. If it still fails, the challenge ID is saved in the `http://wso2.org/claims/authsignalChallengeId` claim (add it
   as hidden and read-only) and the link is retried at the next sign-in, within the challenge's validity (10 minutes by
@@ -173,8 +176,8 @@ portal (`/accounts`).
 - **The `challenge_token` is required.** The token returned by Start Flow is invalidated as the user completes steps,
   so the executor verifies with the `challenge_token` Authsignal appends on return, which the portal must post back.
 - **Password recovery accepts any successful flow of the user**, including one that enrols a new authenticator.
-  Configure the Authsignal flow used for password recovery to only verify existing authenticators, using a separate
-  action code if the default flow allows enrolment. Unknown users get a generic error.
+  Set the password recovery node to an Authsignal action that only verifies existing authenticators. Unknown users
+  get a generic error.
 
 ## Keeping users in sync
 
